@@ -1,6 +1,7 @@
 FROM python:3.12-slim-bookworm AS builder
 
 ARG GGET_VERSION=0.30.8
+ARG GGET_APP_RELEASE=0.30.8-r2
 ARG GGET_WHEEL_URL=https://files.pythonhosted.org/packages/c6/d8/25b22e25bdd7745808c3a7e47515c0618b202b083a77b0ac4ba0fba15439/gget-0.30.8-py3-none-any.whl
 ARG GGET_WHEEL_SHA256=7a1b624389f65bc4a72bfa603448c34738f24f3e52b319393899df36ff9dc598
 ARG GGET_SDIST_URL=https://files.pythonhosted.org/packages/fb/93/0620187ea11deff77d9b806b4c60a116e8cd957df5e7b3e730b6c79dc834/gget-0.30.8.tar.gz
@@ -33,7 +34,7 @@ RUN set -eux; \
     python -m pip install --no-cache-dir --root-user-action=ignore --prefix="${GGET_PYTHON}" "./${wheel_file}"; \
     mkdir -p /tmp/gget-src; \
     tar -xzf gget.tar.gz -C /tmp/gget-src --strip-components=1; \
-    mkdir -p /opt/gget/share/doc/gget /opt/gget/share/licenses/gget /opt/gget/share/testdata; \
+    mkdir -p /opt/gget/bin /opt/gget/share/doc/gget /opt/gget/share/licenses/gget /opt/gget/share/licenses/elm /opt/gget/share/testdata; \
     cp /tmp/gget-src/LICENSE /opt/gget/share/licenses/gget/LICENSE; \
     cp /tmp/gget-src/CITATION.cff /opt/gget/share/doc/gget/CITATION.cff; \
     cp /tmp/gget-src/README.md /opt/gget/share/doc/gget/README.md; \
@@ -42,6 +43,7 @@ RUN set -eux; \
       printf "upstream_name=gget\n"; \
       printf "upstream_repo=https://github.com/scverse/gget\n"; \
       printf "upstream_tag=v%s\n" "${GGET_VERSION}"; \
+      printf "taffish_release=%s\n" "${GGET_APP_RELEASE}"; \
       printf "runtime_source=pypi::gget==%s\n" "${GGET_VERSION}"; \
       printf "wheel_url=%s\n" "${GGET_WHEEL_URL}"; \
       printf "wheel_sha256=%s\n" "${GGET_WHEEL_SHA256}"; \
@@ -50,7 +52,13 @@ RUN set -eux; \
       printf "platform_note=Upstream gget bundles Linux x86-64 helper binaries; this TAFFISH image is linux/amd64 only.\n"; \
       printf "cellxgene_extra_bundled=false\n"; \
       printf "online_queries_required_for_most_database_modules=true\n"; \
-    } > /opt/gget/share/doc/gget/source.txt
+    } > /opt/gget/share/doc/gget/source.txt; \
+    { \
+      printf "ELM data is not bundled or automatically downloaded.\n"; \
+      printf "Official terms: http://elm.eu.org/media/Elm_academic_license.pdf\n"; \
+      printf "Packaging-audit license SHA256: 6db35458b887e6ee24631355cfaff92fe1caeb209cae5abb2a791a37cd18f535\n"; \
+      printf "The user must accept the official terms and obtain the four database files before import.\n"; \
+    } > /opt/gget/share/licenses/elm/RESOURCE-LICENSE-NOTICE.txt
 
 RUN python <<'PY' > /opt/gget/share/doc/gget/pip-freeze.txt
 import importlib.metadata as md
@@ -91,79 +99,108 @@ if af_dir.exists():
             shutil.copy2(src, lic_root / "gget-alphafold-support-files" / name)
 PY
 
-RUN cat > /opt/gget/share/testdata/gget-smoke.sh <<'EOF'
-#!/bin/sh
-set -eu
+RUN python <<'PY'
+from pathlib import Path
 
-mode="${1:-all}"
+package = Path("/opt/gget/python/lib/python3.12/site-packages/gget")
 
-run_muscle() {
-  tmp="/tmp/taf-gget-muscle-$$"
-  rm -rf "$tmp"
-  mkdir -p "$tmp"
-  cat > "$tmp/input.fa" <<'FASTA'
->a
-ACGTACGT
->b
-ACGTTCGT
-FASTA
-  gget muscle "$tmp/input.fa" -o "$tmp/out.afa" -q
-  test -s "$tmp/out.afa"
-  grep -F ">a" "$tmp/out.afa" >/dev/null
-  grep -F ">b" "$tmp/out.afa" >/dev/null
-  rm -rf "$tmp"
-}
 
-run_diamond() {
-  tmp="/tmp/taf-gget-diamond-$$"
-  rm -rf "$tmp"
-  mkdir -p "$tmp"
-  gget diamond MKTAYIAKQRQISFVKSHFSRQDILD -ref MKTAYIAKQRQISFVKSHFSRQDILD -o "$tmp/diamond" -q
-  test -s "$tmp/diamond/gget_diamond_results.json"
-  grep -F "query" "$tmp/diamond/gget_diamond_results.json" >/dev/null
-  rm -rf "$tmp"
-}
+def replace_once(relative: str, old: str, new: str) -> None:
+    path = package / relative
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"unexpected upstream patch context in {relative}")
+    path.write_text(text.replace(old, new))
 
-run_binaries() {
-  python <<'PY'
-import importlib.util
-import pathlib
-import subprocess
 
-pkg = pathlib.Path(importlib.util.find_spec("gget").origin).resolve().parent
-bins = pkg / "bins" / "Linux"
-checks = [
-    ("diamond", ["version"]),
-    ("muscle", ["-version"]),
-    ("jackhmmer", ["-h"]),
-    ("datasets", ["--help"]),
-]
-for name, args in checks:
-    path = bins / name
-    assert path.exists() and path.is_file(), path
-    subprocess.run([str(path), *args], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-print("bundled-binaries-ok")
+replace_once(
+    "gget_setup.py",
+    'ELM_FILES = os.path.join(PACKAGE_PATH, "elm_files")',
+    'ELM_FILES = os.environ.get("TAFFISH_GGET_ELM_ROOT", os.path.join(PACKAGE_PATH, "elm_files"))',
+)
+replace_once(
+    "gget_muscle.py",
+    '''    if platform.system() != "Windows":
+        # Assign read, write, and execute permission to muscle binary
+        with subprocess.Popen(
+            ["chmod", "755", muscle_path],
+            stderr=subprocess.PIPE,
+        ) as process_1:
+            stderr_1 = process_1.stderr.read().decode("utf-8")
+            # Log the standard error if it is not empty
+            if stderr_1:
+                sys.stderr.write(stderr_1)
+        # Exit system if the subprocess returned with an error
+        if process_1.wait() != 0:
+            return
+''',
+    '''    if platform.system() != "Windows" and not os.access(muscle_path, os.X_OK):
+        # Preserve upstream repair behavior only when the binary lacks an execute bit.
+        with subprocess.Popen(
+            ["chmod", "755", muscle_path],
+            stderr=subprocess.PIPE,
+        ) as process_1:
+            stderr_1 = process_1.stderr.read().decode("utf-8")
+            if stderr_1:
+                sys.stderr.write(stderr_1)
+        if process_1.wait() != 0:
+            return
+''',
+)
+replace_once(
+    "gget_virus.py",
+    '''        try:
+            os.chmod(datasets_path, os.stat(datasets_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        except OSError as e:
+''',
+    '''        try:
+            if not os.access(datasets_path, os.X_OK):
+                os.chmod(datasets_path, os.stat(datasets_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        except OSError as e:
+''',
+)
+replace_once(
+    "gget_alphafold.py",
+    '''        ## Manage permissions to jackhmmer binary
+        command = f"chmod 755 {JACKHMMER_BINARY_PATH}"
+        with subprocess.Popen(command, shell=True, stderr=subprocess.PIPE) as process:
+            stderr = process.stderr.read().decode("utf-8")
+        # Exit system if the subprocess returned with an error
+        if process.wait() != 0:
+            if stderr:
+                # Log the standard error if it is not empty
+                sys.stderr.write(stderr)
+            logger.error("Giving chmod 755 permissions to jackhmmer binary failed.")
+            return
+''',
+    '''        ## Manage permissions to jackhmmer binary only when installation left it non-executable.
+        if not os.access(JACKHMMER_BINARY_PATH, os.X_OK):
+            command = f"chmod 755 {JACKHMMER_BINARY_PATH}"
+            with subprocess.Popen(command, shell=True, stderr=subprocess.PIPE) as process:
+                stderr = process.stderr.read().decode("utf-8")
+            if process.wait() != 0:
+                if stderr:
+                    sys.stderr.write(stderr)
+                logger.error("Giving chmod 755 permissions to jackhmmer binary failed.")
+                return
+''',
+)
 PY
-}
 
-case "$mode" in
-  muscle) run_muscle ;;
-  diamond) run_diamond ;;
-  binaries) run_binaries ;;
-  all)
-    run_muscle
-    run_diamond
-    run_binaries
-    ;;
-  *)
-    echo "unknown gget smoke mode: $mode" >&2
-    exit 2
-    ;;
-esac
-EOF
+COPY docker/gget-wrapper /opt/gget/bin/gget
+COPY docker/gget-elm-resources /opt/gget/bin/gget-elm-resources
+COPY docker/gget-smoke.sh /opt/gget/share/testdata/gget-smoke.sh
 
 RUN set -eux; \
-    chmod 0755 /opt/gget/share/testdata/gget-smoke.sh; \
+    chmod 0755 /opt/gget/bin/gget /opt/gget/bin/gget-elm-resources /opt/gget/share/testdata/gget-smoke.sh; \
+    mkdir -p /resource-install /resources/gget/elm; \
+    python -m py_compile \
+      /opt/gget/python/lib/python3.12/site-packages/gget/gget_setup.py \
+      /opt/gget/python/lib/python3.12/site-packages/gget/gget_muscle.py \
+      /opt/gget/python/lib/python3.12/site-packages/gget/gget_virus.py \
+      /opt/gget/python/lib/python3.12/site-packages/gget/gget_alphafold.py \
+      /opt/gget/bin/gget-elm-resources; \
+    rm -rf /opt/gget/bin/__pycache__; \
     find /opt/gget/python/lib/python3.12/site-packages -type d -name '__pycache__' -prune -exec rm -rf '{}' +; \
     find /opt/gget/python/lib/python3.12/site-packages -type d -name 'tests' -prune -exec rm -rf '{}' +; \
     find /opt/gget/python/lib/python3.12/site-packages -type d -name 'test' -prune -exec rm -rf '{}' +; \
@@ -177,7 +214,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV MPLCONFIGDIR=/tmp/matplotlib
 ENV PYTHONPATH=/opt/gget/python/lib/python3.12/site-packages
-ENV PATH=/opt/gget/python/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PATH=/opt/gget/bin:/opt/gget/python/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RUN set -eux; \
     for attempt in 1 2 3 4 5; do \
@@ -208,6 +245,7 @@ RUN set -eux; \
 COPY --from=builder /opt/gget /opt/gget
 
 RUN set -eux; \
+    mkdir -p /resource-install /resources/gget/elm; \
     gget --version 2>&1 | grep -Fx "gget version: 0.30.8" >/dev/null; \
     gget --help 2>&1 | grep -F "Subparser 'opentargets'" >/dev/null; \
     gget setup --help 2>&1 | grep -F "alphafold" >/dev/null; \

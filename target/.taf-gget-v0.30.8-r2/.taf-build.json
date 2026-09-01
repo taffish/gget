@@ -1,0 +1,6 @@
+{
+  "artifact": "taf-gget-v0.30.8-r2",
+  "schema": "taffish.build/v1",
+  "source_sha256": "50be21e1e7fcfe72bde02dfab18baf66c423f39224d441a5788cd521e7c9a5c4",
+  "wrapper_sha256": "eccc253ad24dc5385b994ef33c563ffa114d2910d2e2fbb1a0c7d2ae398454f3"
+}

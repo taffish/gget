@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Prepare and verify a user-authorized ELM database snapshot."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+from typing import BinaryIO, Sequence
+
+
+APP_RELEASE = "0.30.8-r2"
+GGET_VERSION = "0.30.8"
+SCHEMA = "taffish.gget.elm.v1"
+MANIFEST = "TAFFISH_ELM_MANIFEST.json"
+INVENTORY = "TAFFISH_ELM_INVENTORY.tsv"
+READY = "TAFFISH_ELM_READY"
+LICENSE_URL = "http://elm.eu.org/media/Elm_academic_license.pdf"
+LICENSE_SHA256 = "6db35458b887e6ee24631355cfaff92fe1caeb209cae5abb2a791a37cd18f535"
+REQUIRED_FILES = (
+    "elm_instances.fasta",
+    "elms_classes.tsv",
+    "elm_instances.tsv",
+    "elm_interaction_domains.tsv",
+)
+
+
+class ResourceError(RuntimeError):
+    pass
+
+
+def checksum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def snapshot_id(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value):
+        raise argparse.ArgumentTypeError(
+            "snapshot ID must use 1-64 letters, digits, dots, underscores, or hyphens"
+        )
+    return value
+
+
+def source_records(source: Path) -> dict[str, dict[str, object]]:
+    if not source.is_dir():
+        raise ResourceError(f"ELM source directory does not exist: {source}")
+    records: dict[str, dict[str, object]] = {}
+    for name in REQUIRED_FILES:
+        path = source / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ResourceError(f"ELM source file is missing or empty: {path}")
+        records[name] = {"size": path.stat().st_size, "sha256": checksum(path)}
+    return records
+
+
+def write_metadata(root: Path, snapshot: str, records: dict[str, dict[str, object]]) -> None:
+    manifest = {
+        "schema": SCHEMA,
+        "resource": "ELM database",
+        "snapshot_id": snapshot,
+        "compatible_gget": GGET_VERSION,
+        "prepared_by": f"gget-elm-resources {APP_RELEASE}",
+        "source_mode": "user-authorized-local-files",
+        "license": {
+            "url": LICENSE_URL,
+            "packaging_audit_sha256": LICENSE_SHA256,
+            "acceptance_required_before_source_acquisition": True,
+            "automatic_download_performed": False,
+        },
+        "installed_files": records,
+    }
+    (root / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    with (root / INVENTORY).open("w") as handle:
+        handle.write("path\tsize\tsha256\n")
+        for name in REQUIRED_FILES:
+            record = records[name]
+            handle.write(f"{name}\t{record['size']}\t{record['sha256']}\n")
+    (root / READY).write_text(f"schema={SCHEMA}\nsnapshot_id={snapshot}\n")
+
+
+def verify(root: Path, thorough: bool = True) -> dict[str, object]:
+    if not root.is_dir():
+        raise ResourceError(f"ELM resource root does not exist: {root}")
+    manifest_path = root / MANIFEST
+    inventory_path = root / INVENTORY
+    ready_path = root / READY
+    if not manifest_path.is_file() or not inventory_path.is_file() or not ready_path.is_file():
+        raise ResourceError(f"ELM resource metadata is incomplete: {root}")
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, ValueError) as error:
+        raise ResourceError(f"unable to read ELM manifest: {error}") from error
+    if manifest.get("schema") != SCHEMA or manifest.get("compatible_gget") != GGET_VERSION:
+        raise ResourceError("ELM manifest identity is not compatible with this gget app")
+    snapshot = manifest.get("snapshot_id")
+    try:
+        normalized_snapshot = snapshot_id(snapshot) if isinstance(snapshot, str) else None
+    except argparse.ArgumentTypeError as error:
+        raise ResourceError("ELM manifest snapshot ID is invalid") from error
+    if normalized_snapshot != snapshot:
+        raise ResourceError("ELM manifest snapshot ID is invalid")
+    expected = manifest.get("installed_files")
+    if not isinstance(expected, dict) or set(expected) != set(REQUIRED_FILES):
+        raise ResourceError("ELM manifest file inventory is invalid")
+    ready = ready_path.read_text().splitlines()
+    if f"schema={SCHEMA}" not in ready or f"snapshot_id={snapshot}" not in ready:
+        raise ResourceError("ELM ready marker does not match the manifest")
+    inventory_lines = inventory_path.read_text().splitlines()
+    if not inventory_lines or inventory_lines[0] != "path\tsize\tsha256":
+        raise ResourceError("ELM inventory header is invalid")
+    if len(inventory_lines) != len(REQUIRED_FILES) + 1:
+        raise ResourceError("ELM inventory member count is invalid")
+    for name in REQUIRED_FILES:
+        path = root / name
+        record = expected.get(name)
+        if not path.is_file() or not isinstance(record, dict):
+            raise ResourceError(f"ELM resource member is missing: {name}")
+        if path.stat().st_size != record.get("size"):
+            raise ResourceError(f"ELM resource size check failed: {name}")
+        expected_line = f"{name}\t{record.get('size')}\t{record.get('sha256')}"
+        if expected_line not in inventory_lines[1:]:
+            raise ResourceError(f"ELM inventory disagrees with the manifest: {name}")
+        if thorough and checksum(path) != record.get("sha256"):
+            raise ResourceError(f"ELM resource checksum failed: {name}")
+    return manifest
+
+
+def set_shared_permissions(root: Path) -> None:
+    for current, directories, files in os.walk(root):
+        os.chmod(current, 0o755)
+        for name in directories:
+            os.chmod(Path(current) / name, 0o755)
+        for name in files:
+            path = Path(current) / name
+            if not path.is_symlink():
+                os.chmod(path, 0o644)
+
+
+def acquire_lock(root: Path, snapshot: str) -> BinaryIO:
+    handle = (root / f".{snapshot}.lock").open("a+")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        handle.close()
+        raise ResourceError(f"another ELM import holds the lock for {snapshot}") from error
+    return handle
+
+
+def require_real_install_bind(root: Path) -> None:
+    try:
+        inside_target = root == Path("/resource-install") or Path("/resource-install") in root.parents
+    except OSError:
+        inside_target = False
+    if inside_target and os.environ.get("TAFFISH_GGET_ELM_INSTALL_MOUNTED") != "1":
+        raise ResourceError(
+            "/resource-install requires an actual wrapper bind; set "
+            "TAFFISH_GGET_ELM_DB_INSTALL_ROOT on the host"
+        )
+    if inside_target and not os.access(root, os.W_OK):
+        raise ResourceError(f"ELM install root is not writable: {root}")
+
+
+def install(source: Path, install_root: Path, snapshot: str, force: bool) -> Path:
+    require_real_install_bind(install_root)
+    install_root.mkdir(parents=True, exist_ok=True)
+    destination = install_root / snapshot
+    lock = acquire_lock(install_root, snapshot)
+    staging = install_root / f".{snapshot}.staging-{os.getpid()}"
+    backup = install_root / f".{snapshot}.backup-{os.getpid()}"
+    try:
+        if destination.exists() and not force:
+            verify(destination)
+            print(f"ELM snapshot is already complete: {destination}")
+            return destination
+        records = source_records(source)
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(mode=0o755)
+        for name in REQUIRED_FILES:
+            shutil.copyfile(source / name, staging / name)
+        write_metadata(staging, snapshot, records)
+        set_shared_permissions(staging)
+        verify(staging)
+        if destination.exists():
+            os.replace(destination, backup)
+        try:
+            os.replace(staging, destination)
+        except BaseException:
+            if backup.exists():
+                os.replace(backup, destination)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+        print(f"Prepared ELM snapshot: {destination}")
+        return destination
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(backup, ignore_errors=True)
+        lock.close()
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(
+        description=(
+            "Import and verify a user-authorized ELM database snapshot. This helper never "
+            "downloads ELM data or accepts its license for the user."
+        )
+    )
+    result.add_argument("--snapshot-id", type=snapshot_id, help="explicit local snapshot identity")
+    result.add_argument("--source-dir", type=Path, help="directory containing the four upstream ELM files")
+    result.add_argument("--install-root", type=Path, default=Path("/resource-install"))
+    result.add_argument("--resource-root", type=Path, help="prepared snapshot root to verify")
+    result.add_argument("--license-accepted", action="store_true", help="confirm prior acceptance and lawful acquisition")
+    result.add_argument("--verify-only", action="store_true")
+    result.add_argument("--quick", action="store_true", help="skip member SHA-256 recomputation during verification")
+    result.add_argument("--dry-run", action="store_true")
+    result.add_argument("--force", action="store_true")
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.verify_only:
+            if args.resource_root is None:
+                raise ResourceError("--verify-only requires --resource-root")
+            manifest = verify(args.resource_root, thorough=not args.quick)
+            print(f"ELM snapshot verified: {manifest['snapshot_id']} ({args.resource_root})")
+            return 0
+        if args.snapshot_id is None:
+            raise ResourceError("ELM import requires --snapshot-id")
+        destination = args.install_root / args.snapshot_id
+        if args.dry_run:
+            details: dict[str, object] = {
+                "action": "import-user-authorized-elm-files",
+                "automatic_download": False,
+                "destination": str(destination),
+                "license_acceptance_required": True,
+                "license_url": LICENSE_URL,
+                "required_files": list(REQUIRED_FILES),
+                "snapshot_id": args.snapshot_id,
+                "source_dir": str(args.source_dir) if args.source_dir else None,
+            }
+            if args.source_dir and args.source_dir.is_dir():
+                details["source_files"] = source_records(args.source_dir)
+            print(json.dumps(details, indent=2, sort_keys=True))
+            return 0
+        if not args.license_accepted:
+            raise ResourceError(
+                "ELM import requires --license-accepted after the user has accepted the official terms"
+            )
+        if args.source_dir is None:
+            raise ResourceError("ELM import requires --source-dir")
+        install(args.source_dir, args.install_root, args.snapshot_id, args.force)
+        return 0
+    except (OSError, ResourceError) as error:
+        print(f"gget-elm-resources: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

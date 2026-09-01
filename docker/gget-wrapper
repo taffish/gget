@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+elm_root="${TAFFISH_GGET_ELM_ROOT:-}"
+if [ -n "${TAFFISH_GGET_ELM_SMOKE_ROOT:-}" ]; then
+    case "$TAFFISH_GGET_ELM_SMOKE_ROOT" in
+        /tmp/taf-gget-elm-*)
+            elm_root="$TAFFISH_GGET_ELM_SMOKE_ROOT"
+            export TAFFISH_GGET_ELM_ROOT="$elm_root"
+            ;;
+        *)
+            echo "gget: refusing an invalid internal ELM smoke root: $TAFFISH_GGET_ELM_SMOKE_ROOT" >&2
+            exit 64
+            ;;
+    esac
+fi
+
+if [ -n "$elm_root" ]; then
+    case "$elm_root" in
+        /resources/gget/elm|/tmp/taf-gget-elm-*) ;;
+        *)
+            echo "gget: refusing an invalid internal ELM resource root: $elm_root" >&2
+            exit 64
+            ;;
+    esac
+    if ! gget-elm-resources --verify-only --quick --resource-root "$elm_root" >/dev/null; then
+        echo "gget: refusing an invalid prepared ELM resource root at $elm_root" >&2
+        exit 64
+    fi
+fi
+
+exec /opt/gget/python/bin/gget "$@"

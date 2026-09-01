@@ -2,7 +2,7 @@
 name = "gget"
 kind = "tool"
 version = "0.30.8"
-release = 1
+release = 2
 license = "Apache-2.0"
 main = "src/main.taf"
 
@@ -17,7 +17,7 @@ pipe = true
 command_mode = true
 
 [container]
-image = "ghcr.io/taffish/gget:0.30.8-r1"
+image = "ghcr.io/taffish/gget:0.30.8-r2"
 dockerfile = "docker/Dockerfile"
 build_platforms = "linux/amd64"
 
@@ -44,5 +44,5 @@ strip_prefix = "v"
 [smoke]
 backend = "docker"
 timeout = 180
-exist = ["gget", "python", "python3", "curl", "git", "grep", "ldd"]
-test = ["gget --version 2>&1 | grep -Fx 'gget version: 0.30.8' >/dev/null", "gget --help 2>&1 | grep -F \"Subparser 'opentargets'\" >/dev/null && gget setup --help 2>&1 | grep -F 'alphafold' >/dev/null && gget mutate --help 2>&1 | grep -F 'Mutate nucleotide sequences' >/dev/null", "python -c 'import importlib.metadata as md; import gget, pandas, numpy, requests, bs4, lxml, mysql.connector, matplotlib; assert md.version(\"gget\") == \"0.30.8\"; print(gget.__version__)' | grep -Fx '0.30.8' >/dev/null", "/opt/gget/share/testdata/gget-smoke.sh muscle", "/opt/gget/share/testdata/gget-smoke.sh diamond", "/opt/gget/share/testdata/gget-smoke.sh binaries"]
+exist = ["gget", "gget-elm-resources", "python", "python3", "sh", "curl", "git", "grep", "ldd", "cat", "chmod", "mkdir", "rm", "tar"]
+test = ["gget --version 2>&1 | grep -Fx 'gget version: 0.30.8' >/dev/null", "gget --help 2>&1 | grep -F \"Subparser 'opentargets'\" >/dev/null && gget setup --help 2>&1 | grep -F 'alphafold' >/dev/null && gget mutate --help 2>&1 | grep -F 'Mutate nucleotide sequences' >/dev/null", "python -c 'import importlib.metadata as md; import gget, pandas, numpy, requests, bs4, lxml, mysql.connector, matplotlib; assert md.version(\"gget\") == \"0.30.8\"; print(gget.__version__)' | grep -Fx '0.30.8' >/dev/null", "/opt/gget/share/testdata/gget-smoke.sh muscle", "/opt/gget/share/testdata/gget-smoke.sh diamond", "/opt/gget/share/testdata/gget-smoke.sh binaries", "/opt/gget/share/testdata/gget-smoke.sh datasets", "/opt/gget/share/testdata/gget-smoke.sh elm-contract", "/opt/gget/share/testdata/gget-smoke.sh elm-fixture", "/opt/gget/share/testdata/gget-smoke.sh permission-contract"]

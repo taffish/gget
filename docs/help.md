@@ -1,88 +1,90 @@
-gget 0.30.8-r1
-
-Purpose:
-  Package the scverse gget command-line tool and Python package for querying
-  genomic reference databases.
+gget 0.30.8-r2
 
 Usage:
   taf-gget -- --help
   taf-gget -- --version
-  taf-gget -- ref homo_sapiens
-  taf-gget -- search -s homo_sapiens ace2
-  taf-gget python -c 'import gget; print(gget.__version__)'
+  taf-gget gget ref homo_sapiens
+  taf-gget gget search -s homo_sapiens ace2
+  taf-gget gget muscle sequences.fa -o aligned.afa
+  taf-gget gget diamond query.fa -ref reference.fa -o diamond-out
 
-Common workflows:
-  taf-gget -- ref homo_sapiens
-  taf-gget -- search -s homo_sapiens ace2
-  taf-gget -- info ENSG00000130234
-  taf-gget -- seq --translate ENSG00000130234
-  taf-gget -- muscle sequences.fa -o aligned.afa
-  taf-gget -- diamond query.fa -ref reference.fa -o diamond-out
-  taf-gget -- mutate seq.fa -m mutations.csv -k 20 -o mutated.fa
+Choose a module:
+  Use "taf-gget gget <module> ...". Bare "taf-gget search ..." and
+  "taf-gget -- search ..." look for an executable named search.
+  Reserve -- for option-leading arguments such as "taf-gget -- --help".
+  Show module options with: taf-gget gget <module> --help
 
 Packaged commands:
-  gget       Upstream CLI with modules for reference/database querying.
-  python     Python 3.12 runtime with gget and core dependencies.
-  curl/git   Used by upstream setup/download paths.
+  taf-gget gget --version
+  taf-gget python -c 'import gget; print(gget.__version__)'
+  taf-gget gget-elm-resources --help
 
-Important command-mode note:
-  gget modules such as search, info, seq, muscle, and diamond are subcommands
-  of the upstream gget executable.
+Inputs and outputs:
+  Modules accept identifiers, species, text queries, sequences, FASTA, or
+  module-specific CSV/TSV. Outputs include tables, JSON, FASTA, PDB, AnnData,
+  alignments, downloads, or output directories. Put file outputs in the
+  current work directory. Pass mutate -k explicitly in scripted runs.
 
-  Use:
-    taf-gget -- search -s homo_sapiens ace2
-    taf-gget gget search -s homo_sapiens ace2
-  Avoid bare "taf-gget search ..."; that asks command mode to run an executable
-  named search inside the container.
+Network boundary:
+  Most database/API modules require runtime network access and upstream terms.
+  Offline paths include local muscle, diamond, mutate, and prepared ELM data.
+  TAFFISH smoke does not query live services.
 
-Upstream help and version:
-  taf-gget -- --help
-  taf-gget -- --version
-  taf-gget -- <module> --help
-  taf-gget gget <module> --help
+Prepare ELM data:
+  First accept the official ELM terms and lawfully obtain these four files:
+    elm_instances.fasta
+    elms_classes.tsv
+    elm_instances.tsv
+    elm_interaction_domains.tsv
 
-Common modules:
-  ref, search, info, seq, blast, blat, muscle, diamond, enrichr, archs4, pdb,
-  virus, elm, cellxgene, cosmic, mutate, opentargets, cbio, bgee, g2p, 8cube,
-  setup.
+  Put them in ./elm-source, choose a snapshot ID, then run one backend:
 
-Inputs:
-  Gene symbols, Ensembl IDs, accession IDs, species names, sequences, FASTA
-  files, mutation CSV/TSV files, or module-specific query terms.
+  Docker:
+    TAFFISH_CONTAINER_BACKEND=docker \
+    TAFFISH_GGET_ELM_DB_INSTALL_ROOT="$HOME/.local/share/taffish/databases/gget/elm" \
+      taf-gget gget-elm-resources --snapshot-id 2026-08-31 \
+      --source-dir "$PWD/elm-source" --license-accepted
 
-Key outputs:
-  Tables, JSON, FASTA, PDB, AnnData, alignments, downloaded data files, or
-  module-specific reports depending on the selected gget module.
+  Podman:
+    TAFFISH_CONTAINER_BACKEND=podman \
+    TAFFISH_GGET_ELM_DB_INSTALL_ROOT="$HOME/.local/share/taffish/databases/gget/elm" \
+      taf-gget gget-elm-resources --snapshot-id 2026-08-31 \
+      --source-dir "$PWD/elm-source" --license-accepted
 
-Platform and resources:
-  This image is native linux/amd64 only because upstream gget bundles Linux
-  x86-64 helper binaries. Docker and Podman embed --platform linux/amd64.
+  Apptainer:
+    TAFFISH_CONTAINER_BACKEND=apptainer \
+    TAFFISH_GGET_ELM_DB_INSTALL_ROOT="$HOME/.local/share/taffish/databases/gget/elm" \
+      taf-gget gget-elm-resources --snapshot-id 2026-08-31 \
+      --source-dir "$PWD/elm-source" --license-accepted
 
-  Most modules query Ensembl, UniProt, NCBI, BLAST, Enrichr, OpenTargets,
-  CELLxGENE, COSMIC, cBioPortal, Bgee, and AlphaFold-related resources.
-  Live queries require network access and upstream terms.
+  The helper never downloads ELM data. Use --dry-run before import. Verify a
+  prepared snapshot with --verify-only --resource-root PATH. Site-wide roots
+  are supported only when the administrator's accepted license permits sharing.
 
-Boundaries:
-  The optional gget[cellxgene] extra is not bundled by default.
-  gget setup commands may download data or install optional packages inside
-  the temporary container filesystem; treat them as explicit, non-smoke setup.
-  COSMIC, GPT/OpenAI, and other third-party services may require user keys or
-  separate license terms.
-  For mutate, pass -k explicitly in scripted runs to avoid default-flank
-  ambiguity in small command-line examples.
-  TAFFISH smoke is offline and covers local package import, module help,
-  muscle, diamond, version, and bundled helper binary availability.
+Use ELM data:
+  Docker:
+    TAFFISH_CONTAINER_BACKEND=docker TAFFISH_GGET_ELM_DB_SNAPSHOT=2026-08-31 \
+      taf-gget gget elm PROTEIN_SEQUENCE -o elm-out
+  Podman:
+    TAFFISH_CONTAINER_BACKEND=podman TAFFISH_GGET_ELM_DB_SNAPSHOT=2026-08-31 \
+      taf-gget gget elm PROTEIN_SEQUENCE -o elm-out
+  Apptainer:
+    TAFFISH_CONTAINER_BACKEND=apptainer TAFFISH_GGET_ELM_DB_SNAPSHOT=2026-08-31 \
+      taf-gget gget elm PROTEIN_SEQUENCE -o elm-out
 
-Detailed documentation:
-  https://github.com/scverse/gget
+  Override discovery with TAFFISH_GGET_ELM_DB_PATH=/prepared/snapshot.
+  Disable automatic ELM mounting with TAFFISH_GGET_ELM_DB_AUTO_MOUNT=0.
+  Missing, incomplete, incompatible, or unsafe paths fail before gget starts.
+
+Platform and optional runtimes:
+  Native support is linux/amd64. Docker/Podman on arm64 use encoded amd64
+  emulation; Apptainer needs compatible amd64 execution. The optional
+  cellxgene extra, GPT/cBio setup packages, full AlphaFold runtime, and
+  AlphaFold parameters are not bundled; use a separately validated image.
+
+More help:
   https://pachterlab.github.io/gget
-
+  https://github.com/taffish/gget
 Wrapper options:
-  taf-gget --help       Show this TAFFISH help.
-  taf-gget --version    Show TAFFISH wrapper version.
-  taf-gget --compile    Compile the TAFFISH wrapper.
-  taf-gget -- --help    Pass option-leading arguments to the default command.
-
-Citation:
-  Luebbert L, Pachter L. Efficient querying of genomic reference databases
-  with gget. Bioinformatics. 2023. doi:10.1093/bioinformatics/btac836
+  taf-gget --compile    Compile the wrapper.
+  taf-gget -- --help    Pass option-leading arguments to upstream gget.
