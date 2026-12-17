@@ -23,7 +23,13 @@ if [ -n "$elm_root" ]; then
             exit 64
             ;;
     esac
-    if ! gget-elm-resources --verify-only --quick --resource-root "$elm_root" >/dev/null; then
+    check_snapshot() {
+        if [ -n "${TAFFISH_GGET_ELM_EXPECT:-}" ]; then
+            set -- --snapshot-id "$TAFFISH_GGET_ELM_EXPECT"
+        fi
+        gget-elm-resources --verify-only --resource-root "$elm_root" "$@"
+    }
+    if ! check_snapshot >/dev/null; then
         echo "gget: refusing an invalid prepared ELM resource root at $elm_root" >&2
         exit 64
     fi

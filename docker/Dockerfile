@@ -1,11 +1,11 @@
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS builder
 
-ARG GGET_VERSION=0.30.8
-ARG GGET_APP_RELEASE=0.30.8-r2
-ARG GGET_WHEEL_URL=https://files.pythonhosted.org/packages/c6/d8/25b22e25bdd7745808c3a7e47515c0618b202b083a77b0ac4ba0fba15439/gget-0.30.8-py3-none-any.whl
-ARG GGET_WHEEL_SHA256=7a1b624389f65bc4a72bfa603448c34738f24f3e52b319393899df36ff9dc598
-ARG GGET_SDIST_URL=https://files.pythonhosted.org/packages/fb/93/0620187ea11deff77d9b806b4c60a116e8cd957df5e7b3e730b6c79dc834/gget-0.30.8.tar.gz
-ARG GGET_SDIST_SHA256=231e36577bcb83e161396e4e134b565391aa36137e2424969a8a3694526b6cea
+ARG GGET_VERSION=0.30.9
+ARG GGET_APP_RELEASE=0.30.9-r1
+ARG GGET_WHEEL_URL=https://files.pythonhosted.org/packages/0c/b5/a883ef79e569ff8a240e4b744e898b39faf1f8a64a12bed1b18bd0c31b87/gget-0.30.9-py3-none-any.whl
+ARG GGET_WHEEL_SHA256=b820e5db085282ef681d7dadbabbbda9377214adcaa740238cb0ce783b4eb52b
+ARG GGET_SDIST_URL=https://files.pythonhosted.org/packages/1c/1f/a06216b06703cb8e95a7f4d304cade1566da203ccab6010b77c67346daa1/gget-0.30.9.tar.gz
+ARG GGET_SDIST_SHA256=62777169e2c0385fd56ddad30c2303a742ab28bbcd1d0ad54a56d758cccdd5f8
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONNOUSERSITE=1
@@ -24,6 +24,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/build
+COPY docker/requirements.lock /tmp/build/requirements.lock
 
 RUN set -eux; \
     wheel_file="gget-${GGET_VERSION}-py3-none-any.whl"; \
@@ -31,10 +32,13 @@ RUN set -eux; \
     echo "${GGET_WHEEL_SHA256}  ${wheel_file}" | sha256sum -c -; \
     curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL "${GGET_SDIST_URL}" -o gget.tar.gz; \
     echo "${GGET_SDIST_SHA256}  gget.tar.gz" | sha256sum -c -; \
-    python -m pip install --no-cache-dir --root-user-action=ignore --prefix="${GGET_PYTHON}" "./${wheel_file}"; \
+    python -m pip install --no-cache-dir --root-user-action=ignore --prefix="${GGET_PYTHON}" --only-binary=:all: --no-binary=bravado --require-hashes -r requirements.lock; \
+    python -m pip install --no-cache-dir --root-user-action=ignore --prefix="${GGET_PYTHON}" --no-index --no-deps "./${wheel_file}"; \
+    python -m pip check; \
     mkdir -p /tmp/gget-src; \
     tar -xzf gget.tar.gz -C /tmp/gget-src --strip-components=1; \
     mkdir -p /opt/gget/bin /opt/gget/share/doc/gget /opt/gget/share/licenses/gget /opt/gget/share/licenses/elm /opt/gget/share/testdata; \
+    cp requirements.lock /opt/gget/share/doc/gget/; \
     cp /tmp/gget-src/LICENSE /opt/gget/share/licenses/gget/LICENSE; \
     cp /tmp/gget-src/CITATION.cff /opt/gget/share/doc/gget/CITATION.cff; \
     cp /tmp/gget-src/README.md /opt/gget/share/doc/gget/README.md; \
@@ -45,11 +49,15 @@ RUN set -eux; \
       printf "upstream_tag=v%s\n" "${GGET_VERSION}"; \
       printf "taffish_release=%s\n" "${GGET_APP_RELEASE}"; \
       printf "runtime_source=pypi::gget==%s\n" "${GGET_VERSION}"; \
+      printf "cli_patch=main.py: unwrap a single Bgee ortholog ID only\n"; \
       printf "wheel_url=%s\n" "${GGET_WHEEL_URL}"; \
       printf "wheel_sha256=%s\n" "${GGET_WHEEL_SHA256}"; \
       printf "sdist_url=%s\n" "${GGET_SDIST_URL}"; \
       printf "sdist_sha256=%s\n" "${GGET_SDIST_SHA256}"; \
       printf "platform_note=Upstream gget bundles Linux x86-64 helper binaries; this TAFFISH image is linux/amd64 only.\n"; \
+      printf "search_extra_bundled=true\n"; \
+      printf "cbio_search_client_bundled=true\n"; \
+      printf "gpt_client_bundled=true\n"; \
       printf "cellxgene_extra_bundled=false\n"; \
       printf "online_queries_required_for_most_database_modules=true\n"; \
     } > /opt/gget/share/doc/gget/source.txt; \
@@ -113,6 +121,13 @@ def replace_once(relative: str, old: str, new: str) -> None:
     path.write_text(text.replace(old, new))
 
 
+replace_once(
+    "main.py",
+    """        bgee_results: pd.DataFrame = bgee(
+            args.ens_id,""",
+    """        bgee_results: pd.DataFrame = bgee(
+            args.ens_id[0] if args.type == "orthologs" and len(args.ens_id) == 1 else args.ens_id,""",
+)
 replace_once(
     "gget_setup.py",
     'ELM_FILES = os.path.join(PACKAGE_PATH, "elm_files")',
@@ -195,6 +210,7 @@ RUN set -eux; \
     chmod 0755 /opt/gget/bin/gget /opt/gget/bin/gget-elm-resources /opt/gget/share/testdata/gget-smoke.sh; \
     mkdir -p /resource-install /resources/gget/elm; \
     python -m py_compile \
+      /opt/gget/python/lib/python3.12/site-packages/gget/main.py \
       /opt/gget/python/lib/python3.12/site-packages/gget/gget_setup.py \
       /opt/gget/python/lib/python3.12/site-packages/gget/gget_muscle.py \
       /opt/gget/python/lib/python3.12/site-packages/gget/gget_virus.py \
@@ -206,12 +222,13 @@ RUN set -eux; \
     find /opt/gget/python/lib/python3.12/site-packages -type d -name 'test' -prune -exec rm -rf '{}' +; \
     rm -rf /root/.cache /tmp/build /tmp/matplotlib
 
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONNOUSERSITE=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV MPLBACKEND=Agg
 ENV MPLCONFIGDIR=/tmp/matplotlib
 ENV PYTHONPATH=/opt/gget/python/lib/python3.12/site-packages
 ENV PATH=/opt/gget/bin:/opt/gget/python/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -246,18 +263,9 @@ COPY --from=builder /opt/gget /opt/gget
 
 RUN set -eux; \
     mkdir -p /resource-install /resources/gget/elm; \
-    gget --version 2>&1 | grep -Fx "gget version: 0.30.8" >/dev/null; \
-    gget --help 2>&1 | grep -F "Subparser 'opentargets'" >/dev/null; \
-    gget setup --help 2>&1 | grep -F "alphafold" >/dev/null; \
-    gget mutate --help 2>&1 | grep -F "Mutate nucleotide sequences" >/dev/null; \
-    python -c 'import importlib.metadata as md; import gget, pandas, numpy, requests, bs4, lxml, mysql.connector, matplotlib; assert md.version("gget") == "0.30.8"; print(gget.__version__)' | grep -Fx "0.30.8" >/dev/null; \
-    /opt/gget/share/testdata/gget-smoke.sh all; \
-    pkg_dir="$(python -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("gget").origin).resolve().parent)')"; \
-    ldd "$pkg_dir/bins/Linux/diamond" "$pkg_dir/bins/Linux/muscle" "$pkg_dir/bins/Linux/jackhmmer" "$pkg_dir/bins/Linux/datasets" > /tmp/gget-ldd.txt 2>&1 || true; \
-    if grep -F "not found" /tmp/gget-ldd.txt; then exit 1; fi; \
-    rm -rf /root/.cache /tmp/matplotlib /tmp/gget-ldd.txt
+    python -c 'import importlib.metadata as md; assert md.version("gget") == "0.30.9"; md.version("mysql-connector-python")'
 
-WORKDIR /root
+WORKDIR /tmp
 
 ENV TAFFISH_ENV=TAFFISH
 ENV TAFFISH_NAME=gget

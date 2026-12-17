@@ -1,205 +1,456 @@
 # gget
 
-`gget` packages the scverse genomic-database CLI and Python package for TAFFISH.
+Query reference databases with the [gget CLI or Python package](https://scverse.org/gget/).
+For offline work you can inspect commands, work with local files or verify an
+authorized ELM snapshot. Most database queries still contact external services.
 
-Package identity:
+- TAFFISH tool: `gget` **0.30.9-r1** · command `taf-gget` · [repository](https://github.com/taffish/gget)
+- Image: `ghcr.io/taffish/gget:0.30.9-r1` · `linux/amd64`
+- Upstream: [scverse/gget v0.30.9](https://github.com/scverse/gget/releases/tag/v0.30.9)
+  · [PyPI distribution](https://pypi.org/project/gget/0.30.9/)
+- Packaging: Apache-2.0. Upstream: BSD-2-Clause. The database, connector
+  and bundled tools have separate terms. See [License and citation](#license-and-citation).
 
-- name: `gget`
-- command: `taf-gget`
-- kind: `tool`
-- version: `0.30.8-r2`
-- TAFFISH packaging license: Apache-2.0
-- upstream: [`scverse/gget` `v0.30.8`](https://github.com/scverse/gget/releases/tag/v0.30.8)
-- upstream license: BSD-2-Clause, plus bundled helper notices
-- image: `ghcr.io/taffish/gget:0.30.8-r2`
-- native platform: `linux/amd64`
+## Installation
 
-## What This App Packages
-
-The image installs the pinned `gget==0.30.8` PyPI wheel and records the
-checksummed wheel and source distribution. It exposes the upstream `gget` CLI,
-Python 3.12, and the Linux `diamond`, `muscle`, `jackhmmer`, and NCBI `datasets`
-binaries shipped by upstream. Non-Linux bundled binaries are removed.
-
-Release 2 is a same-upstream backend repair. Upstream calls `chmod` on several
-already-executable bundled helpers. That write fails on an Apptainer read-only
-SIF. The candidate keeps upstream behavior for genuinely non-executable files,
-but skips the write when the execute bit is already present. It applies this
-bounded repair to MUSCLE, NCBI datasets, and jackhmmer.
-
-## Scope
-
-This app supports:
-
-- all core upstream CLI modules and Python imports;
-- online API/database modules when runtime network access and upstream terms permit;
-- offline `muscle`, `diamond`, `mutate`, and packaged-helper execution;
-- a read-only, checksummed local ELM database snapshot prepared from files the
-  user has lawfully acquired.
-
-This app does not bundle or silently acquire:
-
-- production databases, API credentials, or licensed service content;
-- the optional `gget[cellxgene]` dependency set;
-- a maintained AlphaFold runtime or AlphaFold parameters;
-- ELM data or acceptance of the ELM license on the user's behalf.
-
-## Usage and Command Mode
-
-The default command is upstream `gget`:
+Once this version appears in the TAFFISH index, refresh your local index
+and install the exact release. Running gget requires an
+[amd64 container backend](#backends-and-platform).
 
 ```sh
-taf-gget -- --help
+taf update
+taf install taf-gget-v0.30.9-r1
+taf-gget-v0.30.9-r1 --version
+taf-gget-v0.30.9-r1 -- --version
+```
+
+The wrapper reports `0.30.9-r1` and the program inside the image reports
+`0.30.9`. The examples below use `taf-gget`, which selects the latest
+installed version. Use `taf-gget-v0.30.9-r1` to keep these commands pinned.
+
+## Using the installed command
+
+```sh
+taf-gget --help
 taf-gget -- --version
-taf-gget gget ref homo_sapiens
-taf-gget gget search -s homo_sapiens ace2
+taf-gget -- --help
+taf-gget gget search --help
+taf-gget gget info --help
 taf-gget gget muscle sequences.fa -o aligned.afa
+taf-gget python inspect_env.py
 ```
 
-TAFFISH automatic command mode exposes packaged executables:
+`--help`, `--version` and `--compile` are launcher operations. Use `--` for
+options sent to the default program. To select a module, spell out `gget`:
+both `taf-gget search` and `taf-gget -- search` request a separate executable
+called `search`. Run only trusted scripts. The [interface](docs/interface.cwl)
+covers selected CLI tasks. The native menu also lists commands such as
+`mutate` and `virus` that have no data-entry forms or tested examples in this
+package. Check service access and dependencies separately.
+
+### Local tables, plots and comparisons
+
+- A local COSMIC search chooses a group of columns based on the path
+  received by the program. If that path contains `CancerMutationCensus_AllData`,
+  the default project is `cancer`. Otherwise it is `other`. Check the headers
+  and choose the matching project explicitly if needed. The project also
+  affects filenames generated inside an output directory.
+- Cached plots allow a custom title and resolution. The form requires a
+  directory and PNG filename even when the plot uses a generated title.
+- The local comparison forms expose the sensitivity preset and thread
+  count. In the two-file form a database prefix keeps a file on disk even
+  when results go to the terminal. Check the derived `.dmnd` filename for
+  conflicts before proceeding. A prefix can place that file outside the
+  report directory.
+
+### Look up public records
+
+These examples send a public search term or identifier to external services.
+Check provider terms first. Run file examples in a new working directory:
+an existing output file can be replaced without a prompt.
 
 ```sh
-taf-gget gget info ENSG00000130234
-taf-gget python -c 'import gget; print(gget.__version__)'
-taf-gget gget-elm-resources --help
+taf-gget gget search ACTB --species human --limit 2 --quiet
+taf-gget gget info ENSG00000075624 --ncbi --uniprot --quiet
+taf-gget gget info ENSG00000075624 --ncbi --uniprot --csv --out actb.csv
+taf-gget gget bgee ENSG00000075624 --quiet
+taf-gget gget bgee ENSG00000075624 ENSG00000111640 --type expression --quiet
 ```
 
-Use `taf-gget gget <gget-module> ...`. Bare `taf-gget search ...` and
-`taf-gget -- search ...` ask command mode to execute a binary named `search`;
-they do not select the `gget search` module. Reserve `--` for option-leading
-arguments such as `taf-gget -- --help`.
+Search returns text matches, which can include other symbols. Check the
+returned identifiers, not the order of hits. For `info`, the two switches
+**disable** NCBI and UniProt respectively; omit them to request both.
+The `info` example with `--out actb.csv` saves a table instead of printing
+JSON. A provider can return incomplete or empty records. Check the requested
+IDs and the contents of any new file, not just the exit code or a file left
+by an earlier run.
 
-## Inputs and Outputs
+Bgee defaults to orthologs for **one** gene. For expression calls, specify
+`--type expression` and supply one or more IDs from the same species.
+The two operations return different records.
 
-Depending on the module, inputs are gene symbols, Ensembl/UniProt accessions,
-species names, text queries, nucleotide or protein sequences, FASTA, and
-module-specific CSV/TSV files. Outputs include terminal tables, JSON, FASTA,
-PDB, AnnData, alignments, downloaded reference files, or a module-specific
-output directory. Use `taf-gget gget <module> --help` for the authoritative
-module interface.
+### Find public studies
 
-For reproducible `mutate` runs, pass `-k/--k` explicitly. For file-producing
-commands, choose an output path in the current mounted work directory.
+```sh
+taf-gget gget cbio search melanoma
+taf-gget gget cbio search melanoma breast
+```
 
-## ELM Resource Contract
+The client reads public study metadata from cBioPortal. It matches **any**
+supplied fragment against lowercased study names (before the first opening
+parenthesis) and cancer type IDs. Use lowercase terms. The client skips the
+mixed type and prints a sorted JSON array of study IDs on stdout. A selected
+type can bring in additional studies whose names do not contain the keyword.
+Check stderr for client errors before interpreting `[]`. Catalog contents and
+access can change. Plotting a local study uses separate inputs.
 
-ELM is the one reusable local database in the core gget interface. The unit of
-reuse is one explicitly named snapshot containing exactly these upstream files:
+### Check client availability
+
+The image includes the MySQL connector, `bravado` 12.0.1 and `openai` 0.28.1.
+You can check imports without contacting a service. Save these lines as
+`inspect_env.py` and run `taf-gget python inspect_env.py` in that directory.
+
+```python
+from importlib.metadata import version
+import bravado, mysql.connector, openai
+
+for name in ("mysql-connector-python", "bravado", "openai"):
+    print(name, version(name))
+```
+
+For ordinary queries, skip `setup`. Even for a bundled client,
+`taf-gget gget setup search` requests an install or upgrade. The same applies
+to `cbio` and `gpt`. Run such commands only in a disposable environment.
+Read stderr and verify imports afterwards. Setup can report an installation
+error and still exit with status zero. Its `--out` option only applies to the
+separate raw ELM downloader. Use the snapshot helper below for local data.
+
+The legacy `gpt` module takes a prompt and a positional key. Upstream no
+longer actively maintains it. Use `taf-gget gget gpt --help` for the CLI.
+**Do not place real keys in shared forms or scripts.** A key can appear in
+process listings, history, saved jobs and logs. The examples in the interface
+contain dummy values. A live request sends the prompt to an external service,
+requires an account and can incur charges. Model access is unverified.
+A successful reply goes to stdout with an extra newline or replaces the
+file named by `--out` without that added newline. A missing parent directory
+can cause an error after the request. An empty output path suppresses both
+destinations.
+
+### Before using BLAST or BLAT
+
+Both clients send query data to a third party, even when you supply a local
+file. Keep private data out of both commands. Check the provider's access
+rules before submitting anything.
+
+- **BLAST (NCBI).** [NCBI's client guidelines](https://blast.ncbi.nlm.nih.gov/doc/blast-help/developerinfo.html)
+  specify request and polling intervals and ask for `tool` and `email`.
+  gget 0.30.9 sends a User-Agent but does not supply those two parameters
+  or expose CLI options for them.
+- **BLAT (UCSC).** The client sends the query in the URL of the `hgBlat`
+  service and truncates it to 8,000 characters. UCSC ended open automated
+  access in 2025. See the [BLAT FAQ](https://genome.ucsc.edu/FAQ/FAQblat.html)
+  for access requests. The [UCSC REST API](https://genome.ucsc.edu/goldenPath/help/api.html)
+  uses a separate endpoint with a key. This CLI does not use that endpoint
+  or accept its key.
+
+**How the clients interpret input.** Both treat an argument without a dot
+as query text. A filename without a dot can therefore be sent as the query
+itself. A dot anywhere in the argument triggers a path check. The path must
+contain the lowercase text `.fa` or `.txt` anywhere, including in a directory
+name. Both clients parse the entire file as FASTA before selecting the first
+record for submission. A malformed later record can stop the request.
+
+**When output appears.** Both clients print results as JSON by default.
+`--csv` selects CSV. A nonempty `--out` path sends the result to a file.
+An empty string selects stdout and a single dash names a file.
+The CLI creates missing parent directories and can overwrite an existing file. If the client returns no result, the CLI can
+finish without creating a directory or file and leave an old file untouched.
+Use a fresh path, read the diagnostics and check the new contents.
+
+The packaged clients retain the upstream network behavior. Offline tests
+used simulated replies to check text and file input, JSON and CSV output,
+and empty responses. Live access through either client remains unverified.
+
+### Work with local files
+
+Keep inputs and outputs under the mounted working directory. Use a multi-record
+FASTA with an extension: the upstream local file test looks for a dot in the
+path. With `-o` or `--out`, MUSCLE writes an aligned FASTA and can replace
+existing data. Give it a fresh destination, never the input. Without that flag
+the observed output was colored terminal text, not a reusable alignment file.
+`-q` reduces gget messages; the underlying program can still write to stderr.
+For a minimal version check, a local `inspect_env.py` can contain the following.
+
+```python
+import gget
+print(gget.__version__)
+```
+
+Database modules accept identifiers, species or free text. Depending on the
+module, results include terminal text, tables, JSON or files in the selected
+directory. Check `taf-gget gget MODULE --help` before sending any data.
+Accounts, fees, network access and data-use rules are external; avoid sending
+private inputs or putting credentials in arguments or shell history.
+
+## Migration from 0.30.8-r2
+
+- Upstream made the MySQL connector optional. This image keeps the search
+  dependency installed and pinned; no setup step is needed to import it.
+- Transcript nucleotide results now represent spliced cDNA rather than a
+  genomic span. This also affects transcript isoforms. Gene IDs retain their
+  genomic interpretation. Compare results with the correct reference version.
+- Upstream adjusted metadata lookups, uses HTTPS for Ensembl REST and retries
+  transient service failures. Retries do not guarantee remote availability.
+
+## Reusing local ELM data
+
+ELM is a restricted reference database. Review the [official ELM terms](http://elm.eu.org/media/Elm_academic_license.pdf)
+and obtain authorization **before** acquiring or importing the files. The
+helper never downloads them or accepts the terms for you. A local manifest
+does not confer rights or authenticate the original source. Do not redistribute
+snapshots; confirm that the number of copies, users and intended use are permitted.
+Keep personal data in a private parent directory. Site sharing needs separate
+authorization. No ELM data is in this image.
+
+### Prepare once
+
+Use a stable, descriptive local ID (1–64 ASCII letters, digits, dots, underscores
+or hyphens, starting with a letter or digit). A snapshot is one whole set.
+Place exactly these four nonempty, regular, unlinked files under `./elm-source`:
 
 - `elm_instances.fasta`
 - `elms_classes.tsv`
 - `elm_instances.tsv`
 - `elm_interaction_domains.tsv`
 
-The [ELM academic license](http://elm.eu.org/media/Elm_academic_license.pdf)
-requires prior acceptance and restricts use and copying. The app therefore has
-no ELM downloader. The user must accept the official terms, obtain the files,
-and decide whether personal or institution-local sharing is allowed. Do not
-redistribute a prepared snapshot through this app or image.
-
-Prepare a personal snapshot from a source directory below the current working
-directory:
+Use a trusted, direct source path, not a symlink. Keep the installation parent
+outside the working directory. Use a physical absolute host directory without
+whitespace, commas, colons or glob characters. Choose one backend as shown below.
 
 ```sh
-mkdir -p "$HOME/.local/share/taffish/databases/gget/elm"
-cd /path/containing/elm-source
-TAFFISH_GGET_ELM_DB_INSTALL_ROOT="$HOME/.local/share/taffish/databases/gget/elm" \
-  taf-gget gget-elm-resources \
-  --snapshot-id 2026-08-31 --source-dir "$PWD/elm-source" --license-accepted
+db="$HOME/.local/share/taffish/databases/gget/elm"
+mkdir -p -m 700 "$db"
+export TAFFISH_GGET_ELM_DB_INSTALL_ROOT="$db"
+taf-gget gget-elm-resources --snapshot-id sample-1 --source-dir ./elm-source --dry-run
+# Only after accepting the applicable license and checking the plan:
+taf-gget gget-elm-resources --snapshot-id sample-1 --source-dir ./elm-source --license-accepted
+unset TAFFISH_GGET_ELM_DB_INSTALL_ROOT
 ```
 
-The helper never downloads. It validates the exact four-member source, computes
-SHA-256 identities, writes a JSON manifest plus TSV inventory and ready marker,
-uses a per-snapshot lock and staging directory, atomically promotes the prepared
-snapshot, and makes it read-only reusable by ordinary users. A complete existing
-snapshot is verified and reused; `--force` explicitly replaces it. Use
-`--dry-run` before import and `--verify-only --resource-root PATH` for deep
-verification. `--quick` skips member re-hashing and is only a structural check.
+The dry run prints a JSON plan with per-file sizes and SHA-256 digests if a
+source is supplied. Without it, the plan only lists requirements. Keep space
+for an additional complete copy plus filesystem overhead on the destination
+volume. A full install checks the actual writable `/resource-install` bind,
+locks the installation parent and verifies a private staging copy before atomic
+promotion. Use a filesystem supporting directory locks and Linux `renameat2`.
+The snapshot includes a JSON manifest (`TAFFISH_ELM_MANIFEST.json`), a TSV
+inventory (`TAFFISH_ELM_INVENTORY.tsv`) and `TAFFISH_ELM_READY`. A marker
+alone proves nothing about the contents.
 
-Standard discovery searches, in order:
+Rerun the same import to reuse an intact identical copy. A different source
+needs a new ID, preferably, or `--force` to exchange a verified snapshot.
+Back it up first: this replaces the old copy. A damaged or incompatible
+destination is never repaired by force. Preserve it for diagnosis and import
+into a new ID. After interruption, verify the published path and restart the
+local copy if needed; this is not byte-range resume. An interrupted exchange
+can leave a hidden staging or previous directory. Check its contents and
+ownership separately. The helper does not sweep unknown directories.
 
-1. `~/.local/share/taffish/databases/gget/elm/<snapshot>`
-2. `/usr/local/share/taffish/databases/gget/elm/<snapshot>`
-3. `/opt/taffish/databases/gget/elm/<snapshot>`
-
-Select or override a prepared snapshot:
+### Select and check
 
 ```sh
-TAFFISH_GGET_ELM_DB_SNAPSHOT=2026-08-31 taf-gget gget elm PROTEIN_SEQUENCE -o elm-out
-TAFFISH_GGET_ELM_DB_PATH=/approved/path/2026-08-31 taf-gget gget elm PROTEIN_SEQUENCE -o elm-out
-TAFFISH_GGET_ELM_DB_AUTO_MOUNT=0 taf-gget -- --help
+export TAFFISH_GGET_ELM_DB_SNAPSHOT=sample-1
+taf-gget gget-elm-resources --verify-only --resource-root /resources/gget/elm --snapshot-id sample-1
+taf-gget gget elm --help
+taf-gget gget elm MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFP --quiet --out "pair json"
+unset TAFFISH_GGET_ELM_DB_SNAPSHOT
 ```
 
-The wrapper refuses missing, incomplete, incompatible, or unsafe-path resource
-roots. A selected snapshot is mounted read-only at `/resources/gget/elm` and
-gget reads it through `TAFFISH_GGET_ELM_ROOT`. Manual backend fallback is an
-equivalent read-only bind plus that container environment variable.
+The `gget elm` example with `--out` uses synthetic text. Replace it with
+a single plain protein string, not a file or an accession. Work in a fresh writable
+directory separate from the snapshot. The two files are
+`ELM_ortho_results.json` and `ELM_regex_results.json`. With `--csv`,
+both use the `.csv` extension instead. Existing files can be replaced
+independently; check both after an interruption. Without `--out`, stdout
+contains two consecutive JSON arrays or two CSV tables with separate
+headers, in the same order. Either result can be empty. The separate
+accession mode can contact an external service.
 
-For a site install, an administrator may prepare a snapshot under
-`/usr/local/share/taffish/databases/gget/elm` or `/opt/taffish/...`, then grant
-ordinary users read-only traversal, only where the institution's accepted ELM
-terms and copy limit permit that use. The helper does not broaden those terms.
+The wrapper searches the named subdirectory under these roots, in order:
 
-## Other Resource Classes
+1. `$HOME/.local/share/taffish/databases/gget/elm`
+2. `/usr/local/share/taffish/databases/gget/elm`
+3. `/opt/taffish/databases/gget/elm`
 
-Most gget modules are live network queries, not versioned local databases.
-`ref`, `virus`, and cBioPortal paths produce project-specific downloads or
-outputs and should be placed in the mounted work directory. `setup cellxgene`,
-`setup gpt`, and `setup cbio` install optional Python packages; use a pinned
-derivative image when persistence is required rather than treating them as data
-mounts. Upstream marks its AlphaFold support as no longer maintained, and this
-image lacks the full AlphaFold/OpenMM runtime and multi-gigabyte parameter set;
-that path requires a separately validated derivative image.
+The first existing candidate must be valid. No ID means no lookup. For a
+nonstandard location, set `TAFFISH_GGET_ELM_DB_PATH` to the **snapshot**
+directory; this overrides ID lookup. Use `TAFFISH_GGET_ELM_DB_AUTO_MOUNT=0`
+to disable both selectors. Unset the separate installation variable to remove
+write access. Do not give a process a second writable path to the same files.
 
-## Backend Usage and Capability Matrix
+A selected directory is bound read-only at `/resources/gget/elm`. The launcher
+prechecks structure; the `gget` executable verifies the full v1 inventory,
+identity and hashes before dispatch, including the requested ID for a named
+lookup. This includes compatible v1 snapshots produced by 0.30.8-r2. For
+Python scripts, use the explicit verification command first: direct Python
+calls do not run the CLI preflight. `--quick` skips member rehashing and
+cannot detect same-size edits. Local ELM access does not disable unrelated
+network calls. Do not use upstream `setup elm` to manage these snapshots;
+upstream setup has its own download behavior and is not the verified importer.
 
-| Capability | Docker | Podman | Apptainer | Boundary |
-| --- | --- | --- | --- | --- |
-| Core CLI and offline smoke | `TAFFISH_CONTAINER_BACKEND=docker taf-gget -- --version` | `TAFFISH_CONTAINER_BACKEND=podman taf-gget -- --version` | `TAFFISH_CONTAINER_BACKEND=apptainer taf-gget -- --version` | Native `linux/amd64`; Docker/Podman platform selection is encoded by the app. |
-| ELM prepare bind | Set backend and `TAFFISH_GGET_ELM_DB_INSTALL_ROOT`, then run `taf-gget gget-elm-resources ...` | Same | Same | The wrapper creates an actual writable `/resource-install` bind; a marker alone is rejected. |
-| ELM analysis bind | Set backend and `TAFFISH_GGET_ELM_DB_SNAPSHOT` or `..._PATH`, then run `taf-gget gget elm ...` | Same | Same | Prepared snapshot is bound read-only and verified before launch. |
-| Online modules | Available when the Docker run has network | Available when the Podman run has network | Available when site Apptainer networking permits | Remote service identity, availability, credentials, and terms remain external. |
+If the license permits site sharing, an administrator can import a snapshot
+once under an approved site root. Keep write access private. Give authorized
+ordinary users read-only access and permission to traverse the parent.
+Snapshot directories use 0755 and files use 0644. Restrict access at the
+parent directory as well as through the container mount.
 
-On arm64 hosts, Docker and Podman use amd64 emulation; that is not native arm64
-support. Apptainer requires an amd64 host or site-provided compatible execution.
+## Backends and platform
+
+To use Podman, select the backend before starting the command.
+
+```sh
+export TAFFISH_CONTAINER_BACKEND=podman
+taf-gget -- --version
+```
+
+| Backend | Selection | Writable parent during import | Read-only snapshot during use |
+| --- | --- | --- | --- |
+| Docker | `TAFFISH_CONTAINER_BACKEND=docker` | `--volume=HOST:/resource-install` | `--volume=HOST/ID:/resources/gget/elm:ro` |
+| Podman | `TAFFISH_CONTAINER_BACKEND=podman` | `--volume=HOST:/resource-install` | `--volume=HOST/ID:/resources/gget/elm:ro` |
+| Apptainer | `TAFFISH_CONTAINER_BACKEND=apptainer` | `--bind=HOST:/resource-install` | `--bind=HOST/ID:/resources/gget/elm:ro` |
+
+These arguments are generated by the app from the variables above, not
+additional flags to pass after `taf-gget`. For Docker and Podman the app also
+requests `--platform linux/amd64`. The four Linux executables supplied with
+this distribution are x86-64. Docker and Podman on arm64 hosts would need
+amd64 emulation. Use a native amd64 runner for the tested configuration.
+No GUI, GPU, desktop server, notebook server or published port is required.
+Matplotlib defaults to noninteractive Agg, with a writable cache in the
+container's `/tmp`.
+
+If discovery cannot be used, prefer `TAFFISH_GGET_ELM_DB_PATH`. To supply
+the equivalent analysis mount yourself, first unset the installation variable
+and disable automatic discovery. In an isolated shell with no conflicting run
+arguments, set `snap` to the absolute snapshot directory and choose one:
+
+```sh
+snap=/approved/sample-1
+unset TAFFISH_GGET_ELM_DB_INSTALL_ROOT
+export TAFFISH_GGET_ELM_DB_AUTO_MOUNT=0
+mount="$snap:/resources/gget/elm:ro"
+setting=TAFFISH_GGET_ELM_ROOT=/resources/gget/elm
+TAFFISH_CONTAINER_BACKEND=docker TAFFISH_DOCKER_RUN_ARGS="-v $mount --env $setting" taf-gget -- --version
+TAFFISH_CONTAINER_BACKEND=podman TAFFISH_PODMAN_RUN_ARGS="-v $mount --env $setting" taf-gget -- --version
+TAFFISH_CONTAINER_BACKEND=apptainer TAFFISH_APPTAINER_RUN_ARGS="--bind $mount --env $setting" taf-gget -- --version
+```
+
+Do not override site policy. Only use trusted paths. For imports, use the separate
+installation variable to bind the parent. Never substitute a marker for a mount.
+If a selection fails, check the snapshot ID, parent permissions and manifest;
+disable selection to inspect unrelated modules.
+
+## Contents and limits
+
+The [Dockerfile](docker/Dockerfile) verifies the official wheel and source
+distribution and installs the wheel under Python 3.12 with [locked dependencies](docker/requirements.lock).
+The upstream tag resolves to `1ff187b936780c1e114e7539c1404ffeb2c04e20`.
+See `/opt/gget/share/doc/gget/source.txt`, `requirements.lock` and
+`pip-freeze.txt` inside the image. The runtime keeps Linux MUSCLE, DIAMOND,
+jackhmmer and NCBI datasets under the package; these are internal helpers,
+not separate commands promised on `PATH`.
+
+The packaging retains the ELM directory override and avoids rewriting the
+permissions of three already-executable helper binaries on a read-only root.
+These are filesystem adaptations, not changes to analytical methods. Other
+platform binaries, build inputs, package test directories and install caches
+are excluded. The largest parts are gget
+itself, the search connector, numerical libraries and plotting dependencies.
+
+Online lookups and project downloads are not local database installations.
+For `gget ref`, a saved list of links or metadata does not prove that the
+files were downloaded. The CLI writes that list before starting any requested
+transfers. Use a fresh directory and check the files against the provider's
+records before reuse.
+
+For `gget enrichr`, omit `--kegg_out` to get the results table. The optional
+KEGG diagram requires `pykegg`, which is not installed in this container.
+If you request the diagram, the command can exit with status 0 without
+writing **either** the table or the diagram. Check stderr and the new files.
+
+Cellxgene and AlphaFold need additional software or data outside this
+image. Use a separate environment for those dependencies. Changes made
+inside a disposable container do not update the image. The image includes
+no production databases, credentials or model weights. The lock covers
+runtime dependencies. Among those locked dependencies, only `bravado` builds from source.
+The isolated build tools and Debian package updates can change over time.
+
+For `gget cbio plot`, the interface covers static PNGs from a complete local
+cache. Supply the cache parent as `--data_dir`. For each study ID its folder
+must already contain `mutations.txt`, `clinical_patient.txt`,
+`clinical_sample.txt`, `cna.txt` and `sv.txt`. Use a fresh figure directory
+and a plain PNG filename. Missing files can trigger external requests,
+prompts or writes. File presence alone does not verify contents or access
+rights. The local plot does not require the study search client.
+
+### Bgee command-line compatibility patch
+
+Upstream 0.30.9 parses positional IDs as a list but rejects lists for
+ortholog queries. The [packaging patch](docker/Dockerfile) changes one
+argument at the `bgee()` call in `gget/main.py`: only for `orthologs`
+(default or explicit), a one-element list becomes its single string.
+Multiple IDs still reach the upstream rejection. Expression mode keeps
+its list even for one ID. This does not modify the Python API, requests,
+analysis methods or result formatting.
 
 ## Troubleshooting
 
-- `requested ELM snapshot was not found`: install it under a standard root or
-  set `TAFFISH_GGET_ELM_DB_PATH` to the prepared snapshot directory.
-- `ELM database root is incomplete or incompatible`: run the helper's deep
-  `--verify-only`; do not edit a prepared snapshot in place.
-- `/resource-install requires an actual wrapper bind`: set the host-side
-  `TAFFISH_GGET_ELM_DB_INSTALL_ROOT`; do not inject the marker manually.
-- remote module failure under `--network none`: that module is online by design;
-  offline smoke covers only local functionality.
-- `cellxgene`, GPT, cBio setup, or AlphaFold dependencies are missing: create
-  and validate an explicit derivative image for that optional runtime.
+- If even the upstream help fails, unset the installation variable and set
+  `TAFFISH_GGET_ELM_DB_AUTO_MOUNT=0`. Check the selected files before reuse.
+- If an import reports a busy parent, wait for the other importer and
+  repeat the dry run. Do not remove locks or replace an unverified directory.
+- If a query times out, test the local version command separately and check
+  service availability and access terms. Never attach private inputs to logs.
+- For Bgee orthologs, run a separate lookup for each ID. Do not switch to
+  expression mode to work around an ID error.
 
 ## Testing
 
-The release smoke set contains 14 executable-existence checks and 10 exact test
-commands. It covers version/help, Python imports, local MUSCLE and DIAMOND work,
-all bundled helper binaries, NCBI datasets identity, ELM no-download/license
-guards, ELM import/deep verification/real analysis/corruption rejection, and
-the read-only helper-source contract. Live service queries and production ELM
-content are intentionally outside smoke.
+On 17 December 2026 the package was tested on native Linux amd64. Each
+direct check used a fresh offline container. Wrapper checks used the built
+launcher and real host mounts as an ordinary user.
 
-Release validation separately runs every manifest command in a fresh disconnected
-container, then in a read-only-root non-root proxy with only `/tmp` and the work
-directory writable; it also uses a real read-only SIF and real wrapper binds for
-Docker, Podman, and Apptainer. Exact candidate receipts belong to the release
-handoff; these checks do not establish scientific validity for arbitrary remote
-database results.
+| Backend | Direct checks | Shared offline wrapper cases | Public queries |
+| --- | --- | --- | --- |
+| Docker | 28/28 writable root, 28/28 read-only root | 90/90 as expected | 9/9 |
+| Podman | 28/28 writable root, 28/28 read-only root | 90/90 as expected | 2/2 with slirp4netns |
+| Apptainer | 28/28 read-only SIF | 90/90 as expected | 2/2 with the host resolver mounted read-only |
 
-## License and Citation
+The 90 cases per backend include 28 expected nonzero exits. They cover
+dispatch, client imports, setup diagnostics, local files, ELM import and
+read-only reuse. Docker also passed nine offline file, table and chart
+checks. Only synthetic ELM data was used. The legacy text client sent
+dummy requests to a loopback server. Live billing, authentication and
+model availability remain unverified.
 
-TAFFISH app packaging is Apache-2.0. Upstream gget is BSD-2-Clause. Bundled
-helper and AlphaFold support notices are retained under `/opt/gget/share/licenses/`.
-ELM data has separate terms and is never included in the image.
+The first two public requests on each of Podman and Apptainer failed.
+On this host the default rootless Podman network driver could not open
+the private network namespace. The installed slirp4netns driver worked.
+Suppressing site binds in Apptainer left the resolver file empty. Restoring
+read-only access to the host resolver allowed both requests to finish.
+These observations concern this runner. Check local policy before selecting
+network or mount settings. Service availability and scientific accuracy
+are outside these engineering checks.
 
-If you use gget, cite Luebbert L, Pachter L. *Efficient querying of genomic
-reference databases with gget*. Bioinformatics. 2023.
-<https://doi.org/10.1093/bioinformatics/btac836>.
+## License and citation
 
-Upstream documentation: <https://pachterlab.github.io/gget>.
+[Apache-2.0](LICENSE) applies to the TAFFISH packaging, not to all included
+software. See the upstream BSD-2-Clause terms, bundled notices under
+`/opt/gget/share/licenses/` and the installed distribution metadata.
+[MySQL Connector/Python](https://dev.mysql.com/doc/dev/connector-python/latest/license.html)
+has its own GPL terms and exceptions. Review applicable terms before reuse
+or redistribution. The ELM license and each online provider's terms are
+independent of the software licenses.
+
+Cite Luebbert L, Pachter L. [Efficient querying of genomic reference databases
+with gget](https://doi.org/10.1093/bioinformatics/btac836). Bioinformatics,
+2023. Cite the underlying data sources and tools where applicable.

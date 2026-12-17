@@ -1,8 +1,8 @@
 [package]
 name = "gget"
 kind = "tool"
-version = "0.30.8"
-release = 2
+version = "0.30.9"
+release = 1
 license = "Apache-2.0"
 main = "src/main.taf"
 
@@ -17,7 +17,7 @@ pipe = true
 command_mode = true
 
 [container]
-image = "ghcr.io/taffish/gget:0.30.8-r2"
+image = "ghcr.io/taffish/gget:0.30.9-r1"
 dockerfile = "docker/Dockerfile"
 build_platforms = "linux/amd64"
 
@@ -32,10 +32,10 @@ name = "gget"
 type = "github"
 repo = "scverse/gget"
 homepage = "https://pachterlab.github.io/gget"
-release_url = "https://github.com/scverse/gget/releases/tag/v0.30.8"
-downloads = "https://files.pythonhosted.org/packages/c6/d8/25b22e25bdd7745808c3a7e47515c0618b202b083a77b0ac4ba0fba15439/gget-0.30.8-py3-none-any.whl"
-version = "0.30.8"
-license = "BSD-2-Clause; bundled third-party binaries and AlphaFold support files keep their upstream notices"
+release_url = "https://github.com/scverse/gget/releases/tag/v0.30.9"
+downloads = "https://files.pythonhosted.org/packages/0c/b5/a883ef79e569ff8a240e4b744e898b39faf1f8a64a12bed1b18bd0c31b87/gget-0.30.9-py3-none-any.whl"
+version = "0.30.9"
+license = "BSD-2-Clause; bundled helper binaries, AlphaFold support files, bundled Python client dependencies and MySQL Connector/Python retain their separate terms"
 citation = "Luebbert L, Pachter L. Efficient querying of genomic reference databases with gget. Bioinformatics. 2023. doi:10.1093/bioinformatics/btac836"
 doi = "10.1093/bioinformatics/btac836"
 watch = "tags"
@@ -44,5 +44,5 @@ strip_prefix = "v"
 [smoke]
 backend = "docker"
 timeout = 180
-exist = ["gget", "gget-elm-resources", "python", "python3", "sh", "curl", "git", "grep", "ldd", "cat", "chmod", "mkdir", "rm", "tar"]
-test = ["gget --version 2>&1 | grep -Fx 'gget version: 0.30.8' >/dev/null", "gget --help 2>&1 | grep -F \"Subparser 'opentargets'\" >/dev/null && gget setup --help 2>&1 | grep -F 'alphafold' >/dev/null && gget mutate --help 2>&1 | grep -F 'Mutate nucleotide sequences' >/dev/null", "python -c 'import importlib.metadata as md; import gget, pandas, numpy, requests, bs4, lxml, mysql.connector, matplotlib; assert md.version(\"gget\") == \"0.30.8\"; print(gget.__version__)' | grep -Fx '0.30.8' >/dev/null", "/opt/gget/share/testdata/gget-smoke.sh muscle", "/opt/gget/share/testdata/gget-smoke.sh diamond", "/opt/gget/share/testdata/gget-smoke.sh binaries", "/opt/gget/share/testdata/gget-smoke.sh datasets", "/opt/gget/share/testdata/gget-smoke.sh elm-contract", "/opt/gget/share/testdata/gget-smoke.sh elm-fixture", "/opt/gget/share/testdata/gget-smoke.sh permission-contract"]
+exist = ["gget", "gget-elm-resources", "python", "python3", "sh", "curl", "git", "grep", "ldd", "cat", "chmod", "mkdir", "rm", "tar", "tail", "mktemp", "tr"]
+test = ["/opt/gget/share/testdata/gget-smoke.sh version","/opt/gget/share/testdata/gget-smoke.sh options","python -c 'import importlib.metadata as md; import gget, pandas, numpy, requests, bs4, lxml, mysql.connector, matplotlib, bravado, openai; assert md.version(\"gget\") == \"0.30.9\" and md.version(\"bravado\") == \"12.0.1\" and md.version(\"openai\") == \"0.28.1\"; print(gget.__version__)'","/opt/gget/share/testdata/gget-smoke.sh muscle","/opt/gget/share/testdata/gget-smoke.sh diamond","/opt/gget/share/testdata/gget-smoke.sh binaries","/opt/gget/share/testdata/gget-smoke.sh datasets","/opt/gget/share/testdata/gget-smoke.sh elm-contract","/opt/gget/share/testdata/gget-smoke.sh elm-fixture","/opt/gget/share/testdata/gget-smoke.sh permission-contract"]

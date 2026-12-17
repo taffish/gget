@@ -4,19 +4,25 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
+import stat
 import sys
-from typing import BinaryIO, Sequence
+from typing import Sequence
 
 
-APP_RELEASE = "0.30.8-r2"
-GGET_VERSION = "0.30.8"
+APP_RELEASE = "0.30.9-r1"
+GGET_VERSION = "0.30.9"
+# Both readers expect the same four-file snapshot format.
+PRODUCERS = {"0.30.8": {"0.30.8-r2"}, GGET_VERSION: {APP_RELEASE}}
 SCHEMA = "taffish.gget.elm.v1"
 MANIFEST = "TAFFISH_ELM_MANIFEST.json"
 INVENTORY = "TAFFISH_ELM_INVENTORY.tsv"
@@ -51,16 +57,27 @@ def snapshot_id(value: str) -> str:
     return value
 
 
+def regular(path: Path) -> os.stat_result:
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size <= 0:
+        raise ResourceError(f"expected a non-empty, unlinked regular file: {path}")
+    return st
+
+
 def source_records(source: Path) -> dict[str, dict[str, object]]:
-    if not source.is_dir():
-        raise ResourceError(f"ELM source directory does not exist: {source}")
-    records: dict[str, dict[str, object]] = {}
-    for name in REQUIRED_FILES:
-        path = source / name
-        if not path.is_file() or path.stat().st_size == 0:
-            raise ResourceError(f"ELM source file is missing or empty: {path}")
-        records[name] = {"size": path.stat().st_size, "sha256": checksum(path)}
-    return records
+    if not source.is_dir() or {p.name for p in source.iterdir()} != set(REQUIRED_FILES):
+        raise ResourceError("provide a dedicated source directory with exactly the four ELM files")
+    return {n: {"size": regular(source / n).st_size, "sha256": checksum(source / n)}
+            for n in REQUIRED_FILES}
+
+
+def license_record():
+    return {
+        "url": LICENSE_URL,
+        "packaging_audit_sha256": LICENSE_SHA256,
+        "acceptance_required_before_source_acquisition": True,
+        "automatic_download_performed": False,
+    }
 
 
 def write_metadata(root: Path, snapshot: str, records: dict[str, dict[str, object]]) -> None:
@@ -71,49 +88,57 @@ def write_metadata(root: Path, snapshot: str, records: dict[str, dict[str, objec
         "compatible_gget": GGET_VERSION,
         "prepared_by": f"gget-elm-resources {APP_RELEASE}",
         "source_mode": "user-authorized-local-files",
-        "license": {
-            "url": LICENSE_URL,
-            "packaging_audit_sha256": LICENSE_SHA256,
-            "acceptance_required_before_source_acquisition": True,
-            "automatic_download_performed": False,
-        },
+        "license": license_record(),
         "installed_files": records,
     }
-    (root / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    with (root / INVENTORY).open("w") as handle:
+    with (root / MANIFEST).open("x") as output:
+        output.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    with (root / INVENTORY).open("x") as handle:
         handle.write("path\tsize\tsha256\n")
         for name in REQUIRED_FILES:
             record = records[name]
             handle.write(f"{name}\t{record['size']}\t{record['sha256']}\n")
-    (root / READY).write_text(f"schema={SCHEMA}\nsnapshot_id={snapshot}\n")
+    with (root / READY).open("x") as output:
+        output.write(f"schema={SCHEMA}\nsnapshot_id={snapshot}\n")
 
 
-def verify(root: Path, thorough: bool = True) -> dict[str, object]:
-    if not root.is_dir():
+MEMBERS = frozenset((*REQUIRED_FILES, READY, MANIFEST, INVENTORY))
+
+
+def verify(root: Path, thorough: bool = True, requested: str | None = None) -> dict[str, object]:
+    if not root.is_dir() or root.is_symlink():
         raise ResourceError(f"ELM resource root does not exist: {root}")
     manifest_path = root / MANIFEST
     inventory_path = root / INVENTORY
     ready_path = root / READY
-    if not manifest_path.is_file() or not inventory_path.is_file() or not ready_path.is_file():
+    if {p.name for p in root.iterdir()} != MEMBERS:
         raise ResourceError(f"ELM resource metadata is incomplete: {root}")
+    for member in MEMBERS:
+        regular(root / member)
     try:
         manifest = json.loads(manifest_path.read_text())
     except (OSError, ValueError) as error:
         raise ResourceError(f"unable to read ELM manifest: {error}") from error
-    if manifest.get("schema") != SCHEMA or manifest.get("compatible_gget") != GGET_VERSION:
+    if not isinstance(manifest, dict):
+        raise ResourceError("invalid manifest")
+    version = manifest.get("compatible_gget")
+    if (manifest.get("schema") != SCHEMA or not isinstance(version, str)
+            or manifest.get("prepared_by") not in [f"gget-elm-resources {v}" for v in PRODUCERS.get(version, ())]
+            or manifest.get("resource") != "ELM database" or manifest.get("license") != license_record()
+            or manifest.get("source_mode") != "user-authorized-local-files"):
         raise ResourceError("ELM manifest identity is not compatible with this gget app")
     snapshot = manifest.get("snapshot_id")
     try:
         normalized_snapshot = snapshot_id(snapshot) if isinstance(snapshot, str) else None
     except argparse.ArgumentTypeError as error:
         raise ResourceError("ELM manifest snapshot ID is invalid") from error
-    if normalized_snapshot != snapshot:
+    if not normalized_snapshot or normalized_snapshot != snapshot or (requested and snapshot != requested):
         raise ResourceError("ELM manifest snapshot ID is invalid")
     expected = manifest.get("installed_files")
     if not isinstance(expected, dict) or set(expected) != set(REQUIRED_FILES):
         raise ResourceError("ELM manifest file inventory is invalid")
     ready = ready_path.read_text().splitlines()
-    if f"schema={SCHEMA}" not in ready or f"snapshot_id={snapshot}" not in ready:
+    if ready != [f"schema={SCHEMA}", f"snapshot_id={snapshot}"]:
         raise ResourceError("ELM ready marker does not match the manifest")
     inventory_lines = inventory_path.read_text().splitlines()
     if not inventory_lines or inventory_lines[0] != "path\tsize\tsha256":
@@ -125,7 +150,8 @@ def verify(root: Path, thorough: bool = True) -> dict[str, object]:
         record = expected.get(name)
         if not path.is_file() or not isinstance(record, dict):
             raise ResourceError(f"ELM resource member is missing: {name}")
-        if path.stat().st_size != record.get("size"):
+        if (type(record.get("size")) is not int or path.stat().st_size != record["size"]
+                or not re.fullmatch("[a-f0-9]{64}", str(record.get("sha256")))):
             raise ResourceError(f"ELM resource size check failed: {name}")
         expected_line = f"{name}\t{record.get('size')}\t{record.get('sha256')}"
         if expected_line not in inventory_lines[1:]:
@@ -135,76 +161,133 @@ def verify(root: Path, thorough: bool = True) -> dict[str, object]:
     return manifest
 
 
-def set_shared_permissions(root: Path) -> None:
-    for current, directories, files in os.walk(root):
-        os.chmod(current, 0o755)
-        for name in directories:
-            os.chmod(Path(current) / name, 0o755)
-        for name in files:
-            path = Path(current) / name
-            if not path.is_symlink():
-                os.chmod(path, 0o644)
-
-
-def acquire_lock(root: Path, snapshot: str) -> BinaryIO:
-    handle = (root / f".{snapshot}.lock").open("a+")
+@contextlib.contextmanager
+def pinned_directory(path: Path, create: bool = False):
+    """Refuse symlink parents. The import always works relative to the opened tree."""
+    if ".." in path.parts:
+        raise ResourceError("use a direct path without '..'")
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open(path.anchor or ".", flags)
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as error:
-        handle.close()
-        raise ResourceError(f"another ELM import holds the lock for {snapshot}") from error
-    return handle
+        for part in path.parts[int(path.is_absolute()):]:
+            if create:
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield Path("/proc/self/fd") / str(fd)
+    finally:
+        os.close(fd)
+
+
+def exchange(parent: Path, staging: Path, dest: Path, replacing: bool) -> None:
+    # Linux renameat2: never silently replace a concurrent installation.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    fd = int(parent.name)
+    if rename(fd, os.fsencode(staging.name), fd, os.fsencode(dest.name), 2 if replacing else 1):
+        err = ctypes.get_errno()
+        raise OSError(err, f"atomic promotion unavailable: {os.strerror(err)}")
 
 
 def require_real_install_bind(root: Path) -> None:
-    try:
-        inside_target = root == Path("/resource-install") or Path("/resource-install") in root.parents
-    except OSError:
-        inside_target = False
-    if inside_target and os.environ.get("TAFFISH_GGET_ELM_INSTALL_MOUNTED") != "1":
-        raise ResourceError(
-            "/resource-install requires an actual wrapper bind; set "
-            "TAFFISH_GGET_ELM_DB_INSTALL_ROOT on the host"
-        )
-    if inside_target and not os.access(root, os.W_OK):
-        raise ResourceError(f"ELM install root is not writable: {root}")
+    target = Path("/resource-install")
+    if root.absolute().is_relative_to(target):
+        if not os.path.ismount(target) and not any(
+            row.split()[4] == str(target) for row in Path("/proc/self/mountinfo").read_text().splitlines()
+        ):
+            raise ResourceError(
+                "/resource-install requires an actual wrapper bind; set TAFFISH_GGET_ELM_DB_INSTALL_ROOT"
+            )
 
 
-def install(source: Path, install_root: Path, snapshot: str, force: bool) -> Path:
-    require_real_install_bind(install_root)
-    install_root.mkdir(parents=True, exist_ok=True)
-    destination = install_root / snapshot
-    lock = acquire_lock(install_root, snapshot)
-    staging = install_root / f".{snapshot}.staging-{os.getpid()}"
-    backup = install_root / f".{snapshot}.backup-{os.getpid()}"
+def remove_owned(path: Path, identity: os.stat_result) -> None:
+    if not os.path.samestat(path.lstat(), identity):
+        raise ResourceError(f"directory changed; preserving {path.name}")
+    with pinned_directory_child(path) as view:
+        if not os.path.samestat(view.stat(), identity):
+            raise ResourceError(f"directory changed; preserving {path.name}")
+        entries = list(view.iterdir())
+        if any(p.name not in MEMBERS or not stat.S_ISREG(p.lstat().st_mode) for p in entries):
+            raise ResourceError(f"unexpected object; preserving {path.name}")
+        for p in entries:
+            p.unlink()
+    if not os.path.samestat(path.lstat(), identity):
+        raise ResourceError(f"directory changed; preserving {path.name}")
+    path.rmdir()
+
+
+@contextlib.contextmanager
+def pinned_directory_child(path: Path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        if destination.exists() and not force:
-            verify(destination)
-            print(f"ELM snapshot is already complete: {destination}")
-            return destination
-        records = source_records(source)
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(mode=0o755)
-        for name in REQUIRED_FILES:
-            shutil.copyfile(source / name, staging / name)
-        write_metadata(staging, snapshot, records)
-        set_shared_permissions(staging)
-        verify(staging)
-        if destination.exists():
-            os.replace(destination, backup)
-        try:
-            os.replace(staging, destination)
-        except BaseException:
-            if backup.exists():
-                os.replace(backup, destination)
-            raise
-        shutil.rmtree(backup, ignore_errors=True)
-        print(f"Prepared ELM snapshot: {destination}")
-        return destination
+        yield Path("/proc/self/fd") / str(fd)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(backup, ignore_errors=True)
-        lock.close()
+        os.close(fd)
+
+
+def install(source: Path, install_root: Path, snapshot: str, force: bool) -> None:
+    require_real_install_bind(install_root)
+    with pinned_directory(source) as src, pinned_directory(install_root, create=True) as root:
+        # A directory flock disappears even after SIGKILL. No stale lock files to delete.
+        try:
+            fcntl.flock(int(root.name), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ResourceError("another ELM import holds the lock for this root") from exc
+        records = source_records(src)
+        dest = root / snapshot
+        previous = None
+        if os.path.lexists(dest):
+            previous = dest.lstat()
+            current = verify(dest, requested=snapshot)
+            if current["installed_files"] == records:
+                print(f"ELM snapshot is already complete: {install_root / snapshot}")
+                return
+            if not force:
+                raise ResourceError("different source under this snapshot ID; choose a new ID or --force")
+        if shutil.disk_usage(root).free < sum(r["size"] for r in records.values()) + 65536:
+            raise ResourceError("insufficient disk space for a complete staging copy")
+        stage = root / f".{snapshot}.staging-{secrets.token_hex(12)}"
+        stage.mkdir(mode=0o700)
+        owned = stage.lstat()
+        try:
+            with pinned_directory_child(stage) as view:
+                if not os.path.samestat(view.stat(), owned):
+                    raise ResourceError("staging directory changed")
+                for name in REQUIRED_FILES:
+                    with os.fdopen(os.open(src / name, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
+                        with (view / name).open("xb") as output:
+                            shutil.copyfileobj(handle, output)
+                write_metadata(view, snapshot, records)
+                for name in MEMBERS:
+                    os.chmod(view / name, 0o644, follow_symlinks=False)
+                os.fchmod(int(view.name), 0o755)
+            verify(stage, requested=snapshot)
+            if not os.path.samestat(root.stat(), install_root.lstat()) or not os.path.samestat(stage.lstat(), owned):
+                raise ResourceError("installation path changed; not promoting")
+            if previous and not os.path.samestat(dest.lstat(), previous):
+                raise ResourceError("original snapshot changed; not promoting")
+            exchange(root, stage, dest, previous is not None)
+        finally:
+            # A killed or interrupted transaction may leave a hidden copy. Never
+            # infer ownership from a PID or sweep stale trees on the next run.
+            if os.path.lexists(stage) and os.path.samestat(stage.lstat(), owned):
+                remove_owned(stage, owned)
+        if not os.path.samestat(dest.lstat(), owned):
+            raise ResourceError(f"snapshot changed after promotion; inspect {stage.name}")
+        if previous:
+            try:
+                if verify(stage, requested=snapshot) != current:
+                    raise ResourceError("previous snapshot changed")
+                remove_owned(stage, previous)
+            except (OSError, ResourceError) as exc:
+                raise ResourceError(f"promoted; inspect previous copy {stage.name}: {exc}") from exc
+        print(f"Prepared ELM snapshot: {install_root / snapshot}")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -229,11 +312,17 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        os.umask(0o022)
+        if args.verify_only and (args.source_dir or args.force or args.dry_run or args.license_accepted):
+            raise ResourceError("--verify-only cannot be combined with import options")
+        if not args.verify_only and (args.resource_root or args.quick):
+            raise ResourceError("--resource-root and --quick require --verify-only")
         if args.verify_only:
             if args.resource_root is None:
                 raise ResourceError("--verify-only requires --resource-root")
-            manifest = verify(args.resource_root, thorough=not args.quick)
-            print(f"ELM snapshot verified: {manifest['snapshot_id']} ({args.resource_root})")
+            manifest = verify(args.resource_root, thorough=not args.quick, requested=args.snapshot_id)
+            level = "structure only" if args.quick else "verified"
+            print(f"ELM snapshot {level}: {manifest['snapshot_id']} ({args.resource_root})")
             return 0
         if args.snapshot_id is None:
             raise ResourceError("ELM import requires --snapshot-id")
@@ -249,8 +338,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "snapshot_id": args.snapshot_id,
                 "source_dir": str(args.source_dir) if args.source_dir else None,
             }
-            if args.source_dir and args.source_dir.is_dir():
-                details["source_files"] = source_records(args.source_dir)
+            if args.source_dir:
+                with pinned_directory(args.source_dir) as src:
+                    details["source_files"] = source_records(src)
             print(json.dumps(details, indent=2, sort_keys=True))
             return 0
         if not args.license_accepted:
@@ -261,7 +351,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ResourceError("ELM import requires --source-dir")
         install(args.source_dir, args.install_root, args.snapshot_id, args.force)
         return 0
-    except (OSError, ResourceError) as error:
+    except (OSError, ResourceError, UnicodeError) as error:
         print(f"gget-elm-resources: {error}", file=sys.stderr)
         return 2
 

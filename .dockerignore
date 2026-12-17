@@ -1,0 +1,7 @@
+**
+!docker/
+!docker/Dockerfile
+!docker/gget-elm-resources
+!docker/gget-smoke.sh
+!docker/gget-wrapper
+!docker/requirements.lock
