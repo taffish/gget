@@ -8,6 +8,12 @@ gget retrieves gene records from genomic reference databases and can align seque
 
 **[Installation](#installation) · [Data and Databases](#data-and-databases) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+**gget 0.30.9** provides `gget` for the command line and `import gget` through `python` in **Python 3.12.16**. See the [locked dependencies](docker/requirements.lock). Most queries send data to online services.
+
+Choose `gget-elm-resources` after the launcher for separately prepared ELM data. KEGG diagrams require the absent `pykegg` dependency.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
