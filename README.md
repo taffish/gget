@@ -2,9 +2,14 @@
 
 gget retrieves gene records from genomic reference databases and can align sequences from a local FASTA file.
 
-> If you use TAFFISH in your research, please [cite the TAFFISH paper](https://doi.org/10.1093/bioinformatics/btag825).
+gget is developed by the [gget project](https://pachterlab.github.io/gget). [TAFFISH](https://taffish.com) maintains this package and its container images.
 
-**TAFFISH Tool** · `gget` · `0.30.9-r1` · [Upstream](https://pachterlab.github.io/gget) · [TAFFISH Hub](https://taffish.github.io/en/apps/gget/0.30.9-r1/)
+> If you find TAFFISH useful in your research, please [cite our paper](https://doi.org/10.1093/bioinformatics/btag825).
+
+**TAFFISH Tool** · `gget` · `0.30.9-r1`
+
+📖 **Usage guide** — Explore commands and parameters on [TAFFISH Hub](https://taffish.github.io/en/apps/gget/0.30.9-r1/).\
+📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/gget) and [GHCR](https://github.com/taffish/gget/pkgs/container/gget).
 
 **[Installation](#installation) · [Data and Databases](#data-and-databases) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
